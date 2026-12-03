@@ -289,14 +289,15 @@ function wreckStep(c, dt) {
     emit({ k: brk ? 'sw' : 'sk', x: c.x + fx * c.l * .3 + rnd(-.25, .25), y: c.y + fy * c.l * .3 + rnd(-.25, .25), z: 1 + rnd(0, .15), vx: rnd(-.2, .35), vy: rnd(-.2, .35), vz: rnd(.7, 1.3), l: 2.6, m: 2.6 });
   if (c.selfAt !== undefined && t > c.selfAt) { driveOff(c); return; }
   /* евакуатор — лише один на всю дорогу, і після нього є пауза */
-  if (!c.twd && t > c.towAt && t > (S.nextTow || 0) && Math.hypot(c.x - S.x, c.y - S.y) < 200 && !cars.some(o => o.twk)) { if (spawnTow(c)) { c.twd = true; S.nextTow = t + 60; } else c.towAt = t + 4; }
+  if (!c.hw && !c.twd && t > c.towAt && t > (S.nextTow || 0) && Math.hypot(c.x - S.x, c.y - S.y) < 200 && !cars.some(o => o.twk)) { if (spawnTow(c)) { c.twd = true; S.nextTow = t + 60; } else c.towAt = t + 4; }
   if (!brk && !c.twd && t - c.since > 55) c.selfAt = t;
 }
 /* легко пошкоджене авто само звільняє дорогу: з вм'ятинами й аварійкою їде далі */
 function driveOff(c) {
   c.cr = false; c.kind = undefined; c.selfAt = undefined; c.drv = false; c.hood = false; c.hz = true; c.crt = 1e9; c.stk = 0; c.v = 0;
   c.cv = Math.min(c.cv || TY[c.ty].v, 8) || 8; c.agg = false; c.passAll = S.time + 4;
-  if (c.mode === 'lane') { c.h = c.axis === 'v' ? (c.dir > 0 ? 0 : PI) : (c.dir > 0 ? PI / 2 : -PI / 2); c.tL = undefined; }
+  if (c.hw) { c.k = Math.min(c.k || 1, .3); c.ov = 0; c.ovLead = null; c.pm = null; c.hz = true; c.hs = 0; }
+  else if (c.mode === 'lane') { c.h = c.axis === 'v' ? (c.dir > 0 ? 0 : PI) : (c.dir > 0 ? PI / 2 : -PI / 2); c.tL = undefined; }
 }
 /* евакуатор їде зустрічною смугою, зупиняється поруч, кран піднімає авто на платформу */
 function spawnTow(w) {
@@ -602,7 +603,6 @@ function extra(dt, sp) {
     if (tf !== null && S.x > tf - 40 && S.x < tf + 4) { S.speed = 0; burst(S.x, S.y, 40); S.shake = 1; S.flash = 1; thud(); fine(50, 'Зіткнення з поїздом!', 'tr', 6); }
     else if (xingClosed(ri, rj) && sp > 3 && can('rl', 6)) { fine(25, 'Проїзд на закритий переїзд!'); showQuiz('rail'); }
   }
-  if (S.high && night() > .4) for (const c of cars) { if (c.amb) continue; const dx = c.x - S.x, dy = c.y - S.y, f = dx * fx + dy * fy, r = dx * Math.cos(S.h) - dy * Math.sin(S.h); if (f > 5 && f < 80 && Math.abs(r) < 10 && Math.abs(angd(c.h, S.h)) > 2.5 && can('dz', 8)) { S.dazzle = .7; fine(3, 'Дальнє світло засліплює зустрічних! Перемкни на ближнє (K)'); } }
 }
 /* ---------- v10: смуги, перестроювання, затори ---------- */
 function laneFree(c, veh, tL) {
@@ -621,11 +621,12 @@ function laneAI(c, dt, veh, lead, lf, rd) {
     let want = c.ln;
     if (c.plan === 'r' && ds < 90) want = 1; else if (c.plan === 'l' && ds < 90) want = 0;
     else if (lead && !lead.ped && lf < 24 && (lead.v || 0) < (c.cv + 4) * .7) want = 1 - c.ln;       /* об'їзд повільного */
+    else if (lead && !lead.ped && (c.imp || 0) > 4 && lf < 30) want = 1 - c.ln;                          /* набридло їхати за повільним */
     else if (!c.agg && c.ln === 0 && !lead && Math.random() < dt * .06) want = 1;                     /* повертається праворуч */
     else if (c.agg && ds > 25 && Math.random() < dt * .55) want = 1 - c.ln;                            /* «шашки» */
     const solid = ds < 22 && ds > -3;
     if (c.plan !== 's' && want !== c.ln && (c.plan === 'r' ? 1 : 0) === want && (solid && !c.agg || ds < 5)) { c.plan = 's'; want = c.ln; }   /* не встиг зайняти потрібну смугу — їде прямо */
-    if (want !== c.ln && (!solid || c.agg && Math.random() < dt * 1.5) && (c.lcT || 0) < S.time) {
+    if (want !== c.ln && (!solid || (c.agg || (c.imp || 0) > 10) && Math.random() < dt * 1.5) && (c.lcT || 0) < S.time) {
       const tL = laneOf(c.axis, c.dir, rd, want);
       if (laneFree(c, veh, tL)) { c.tL = tL; c.tln = want; c.lcT = S.time + (c.agg ? 1.2 : 4); c.sig = c.agg && c.nosig ? null : (want ? 'R' : 'L'); if (c.agg && Math.hypot(c.x - S.x, c.y - S.y) < 25 && can('cut', 25)) toast('⚠ Лихач перестроюється без попередження — тримай дистанцію!', 'bad'); }
       else if (c.plan !== 's' && ds < 6) c.plan = 's';                                                 /* не встиг — їде прямо */
@@ -936,21 +937,99 @@ function startTurn(c) {
   c.poly = pts; c.cum = [0]; for (let k = 1; k < pts.length; k++) c.cum.push(c.cum[k - 1] + Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]) + .001);
   c.s = 0; c.len = c.cum[c.cum.length - 1]; c.nax = ax; c.ndir = dir; c.nL = L2; c.nh = nh; c.mode = 'turn';
 }
+/* =====================================================================
+   v25: сигнал гравця, дальнє світло, нетерплячі водії (спільне для міста й траси)
+   ===================================================================== */
+/* Повільна їзда гравця: S.slow — їдемо помітно повільніше за ліміт і нас ніхто не стримує спереду */
+function slowStep(dt) {
+  const sp = Math.abs(S.speed), lim = curLimit(), fx = Math.sin(S.h), fy = Math.cos(S.h);
+  let blocked = false;
+  if (S.speed > 0) for (const c of cars) { const dx = c.x - S.x, dy = c.y - S.y, f = dx * fx + dy * fy; if (f > 0 && f < 35 && Math.abs(dx * fy - dy * fx) < 3.5) { blocked = true; break; } }
+  const slow = S.on && !S.paused && S.thr > .1 && S.speed > 3 && sp < lim * .6 && !blocked && !S.inZ && !S.jam && !(S.hb);
+  S.slow = slow;
+  S.slowT = slow ? (S.slowT || 0) + dt : Math.max(0, (S.slowT || 0) - dt * 2);
+  if (S.slowT > 25 && (S.queue || 0) >= 3) fine(2, 'Ти створюєш затор: їдь не повільніше за потік', 'slow', 15);
+  S.queue = 0;
+}
+/* Нетерплячість водія (c.imp, с): росте, коли він застряг у колоні за повільним гравцем (прямо чи через ланцюжок машин) */
+function impStep(c, dt, lead) {
+  const by = !!(lead && !lead.ped && (lead.player ? S.slow : lead.byP));
+  c.byP = by;
+  c.imp = by ? (c.imp || 0) + dt * (c.agg ? 1.8 : 1) : Math.max(0, (c.imp || 0) - dt * 2);
+  if (by && c.imp > 3) S.queue = (S.queue || 0) + 1;
+  if (c.imp >= 5) nerv(c, dt, c.imp);
+  return c.imp;
+}
+function nerv(c, dt, imp) {
+  c.nvT = (c.nvT === undefined ? 0 : c.nvT) - dt;
+  if (c.nvT <= 0) { honk(c.x, c.y); c.nvT = imp > 12 ? 1.3 + Math.random() * .8 : 3 + Math.random() * 2.5; }
+  if (imp > 10 && c.dzS === undefined && (c.flT || 0) < S.time) { c.dzS = S.time; c.flT = S.time + 8 + Math.random() * 4; }
+  if (imp > 9 && Math.hypot(c.x - S.x, c.y - S.y) < 40 && can('nerv', 18)) toast('🚗💢 Позаду збирається колона й нервує: їдь швидше або притисни праворуч', 'bad');
+}
+/* Сигнал гравця (C): водії в радіусі 60 м чують. Ті, що попереду в твоїй смузі, прискорюються (на трасі ще й беруться правіше);
+   лихачі можуть посигналити у відповідь; пішоходи поспішають. */
+function hornStep(dt) {
+  const on = !!S.horn, fresh = on && !S.hornPrev; S.hornPrev = on;
+  if (!on) return;
+  const fx = Math.sin(S.h), fy = Math.cos(S.h);
+  for (const c of cars) {
+    if (c.cr || c.twk || c.amb) continue;
+    const dx = c.x - S.x, dy = c.y - S.y; if (Math.hypot(dx, dy) > 60) continue;
+    const f = dx * fx + dy * fy, r = Math.abs(dx * fy - dy * fx);
+    c.hornT = S.time + 2.5;
+    c.hornFront = f > 2 && r < 5 && Math.cos(c.h - S.h) > .5;
+    if (fresh && !c.cyc && c.agg && !c.hornFront && Math.random() < .35) setTimeout(() => honk(c.x, c.y), 300 + Math.random() * 500);
+  }
+  if (fresh) for (const p of peds) if (!p.hit && !p.hh && Math.hypot(p.x - S.x, p.y - S.y) < 20) { p.hh = 1; p.sp *= 1.5; }
+}
+const hurried = c => c.hornFront && c.hornT > S.time;
+/* Дальнє світло: зустрічні в смузі променя засліплені (c.dazT) — сповільнюються, тримаються ближче до узбіччя й блимають фарами */
+function dazzleStep() {
+  if (!(S.high && night() > .4)) return;
+  const fx = Math.sin(S.h), fy = Math.cos(S.h); let any = false;
+  for (const c of cars) {
+    if (c.amb || c.cr || c.twk) continue;
+    const dx = c.x - S.x, dy = c.y - S.y, f = dx * fx + dy * fy;
+    if (f > 5 && f < 90 && Math.abs(dx * fy - dy * fx) < 10 && Math.abs(angd(c.h, S.h)) > 2.5) { any = true; c.dazT = S.time + 3.5; if (c.dzS === undefined) c.dzS = S.time; }
+  }
+  if (any && can('dz', 8)) { S.dazzle = .7; fine(3, 'Дальнє світло засліплює зустрічних! Перемкни на ближнє (K)'); }
+}
+/* Блимання: тричі перемикає ближнє/дальнє (c.hiOn — дальнє горить). Повертає true, поки водій засліплений. */
+function dazzleTick(c) {
+  if (c.dzS !== undefined) {
+    const t = S.time - c.dzS - .4;
+    c.hiOn = t > 0 && t < .96 && t % .32 < .16;
+    if (c.hiOn && Math.abs(angd(c.h, S.h)) > 2.5 && (c.x - S.x) * Math.sin(S.h) + (c.y - S.y) * Math.cos(S.h) > 0 && Math.hypot(c.x - S.x, c.y - S.y) < 70) S.dazzle = Math.max(S.dazzle, .22);
+    if (c.dazT > S.time && S.time - c.dzS > 7) c.dzS = S.time;                      /* досі сліплять — блимає ще раз */
+    else if (!(c.dazT > S.time) && S.time - c.dzS > 1.6) { c.dzS = undefined; c.hiOn = false; }
+  }
+  return c.dazT > S.time;
+}
+/* Місто: засліплений водій на звичайній вулиці зміщується до правого краю смуги й повертається назад */
+function dazzleShift(c, dt, on) {
+  if (c.mode !== 'lane' || c.tL !== undefined || isAv(c.axis, c.axis === 'v' ? c.ni : c.nj)) { c.dzOff = 0; return; }
+  const o = c.dzOff || 0; if (!on && !o) return;
+  const n = o + Math.max(-dt * 1.2, Math.min(dt * 1.2, (on ? 1 : 0) - o)); c.dzOff = n;
+  const sg = c.axis === 'v' ? c.dir : -c.dir;
+  if (c.axis === 'v') c.x = c.L + sg * n; else c.y = c.L + sg * n;
+}
+
 function aiStep(c, dt, veh) {
-  if (c.hw) { HW.ai(c, dt, veh); return; }
+  if (c.hw && !c.cr && !c.twk) { HW.ai(c, dt, veh); return; }          /* розбите авто на трасі більше не їде й не смикається */
   if (typeof NB !== 'undefined' && !c.twk && !c.cr && c.mode === 'lane' && NB.step(c, dt, veh)) return;
   if (c.twk) { towStep(c, dt, veh); return; }
   if (c.mode === 'rb' && !c.cr) { c.stk = c.v < .3 ? (c.stk || 0) + dt : 0; if (c.hold > S.time) { c.v = 0; c.brake = true; return; } rbStep(c, dt, veh); return; }
   if (c.cr) { c.crt -= dt; if (c.kind) wreckStep(c, dt); else if (Math.random() < dt * 8) parts.push({ x: c.x, y: c.y, z: 1, vx: 0, vy: 0, vz: 1.3, l: 2, m: 2.5, s: false }); return; }
   const road = c.axis === 'v' ? c.ni : c.nj, onAv = c.mode === 'lane' && isAv(c.axis, road);
-  let vt = c.cv + (onAv && !c.cyc && !c.jam && !c.sbus && !c.amb && !(c.panic !== undefined) ? 4 : 0) + (c.agg && !c.jam ? 3.5 : 0), stop = false, blockP = false;
+  let vt = c.cv + (onAv && !c.cyc && !c.jam && !c.sbus && !c.amb && !(c.panic !== undefined) ? 4 : 0) + (c.agg && !c.jam ? 3.5 : 0) + (hurried(c) && !c.cyc ? 3 : 0), stop = false, blockP = false;
   if (S.jam && c.mode === 'lane' && !c.amb && c.axis === S.jam.ax && road === S.jam.idx && S.jam.dirs.includes(c.dir)) vt = Math.min(vt, jamV(c));
   if (c.panic !== undefined) { if (c.panic > 0) c.panic -= dt; else if (c.stopFor > 0) { if (!c.warned) { c.warned = 1; toast('🛑 Авто попереду різко гальмує!', 'bad'); noise(.5, 1500, .14); } c.stopFor -= dt; c.v = Math.max(0, c.v - 7.5 * dt); c.brake = true; if (c.axis === 'v') c.y += c.dir * c.v * dt; else c.x += c.dir * c.v * dt; return; } else delete c.panic; } c.stk = c.v < .3 ? (c.stk || 0) + dt : 0;
   const fx = Math.sin(c.h), fy = Math.cos(c.h), rx = Math.cos(c.h), ry = -Math.sin(c.h);
-  let lead = null, lf = 99; const gap = c.agg ? 1.6 : 3;
+  let lead = null, lf = 99; let gap = c.agg ? 1.6 : 3; if ((c.imp || 0) > 8) gap = 1.2;
   const atRB = c.mode === 'lane' && isRB(c.ni, c.nj) ? Math.abs(c.axis === 'v' ? c.nj * B - c.y : c.ni * B - c.x) - RBS - c.l / 2 : 99;
   for (const o of veh) { if (o === c || o.pass === c && S.time < o.passT || c.passAll > S.time && o.cr || atRB < 9 && (o.mode === 'rb' && o.rbp === 'ring' || o.player && nearRB(o.x, o.y, RBO + .3))) continue; const dx = o.x - c.x, dy = o.y - c.y, f = dx * fx + dy * fy, r = dx * rx + dy * ry; if (o.player && f > 0 && f < 12 && Math.abs(r) < 2.4) blockP = true; if (f > 0 && f < 35 + c.v * 1.3 && Math.abs(r) < 2.4) { const d = Math.max(0, f - (c.l + o.l) / 2 - gap); vt = Math.min(vt, d * .9, Math.sqrt(9 * d) + (o.v || 0) * .8); if (f < lf) { lf = f; lead = o; } } }
   if (c.hold > S.time) { vt = 0; c.v = 0; }
+  if (!c.cyc && !c.amb && !c.sbus) { impStep(c, dt, lead); if (dazzleTick(c)) { vt = Math.min(vt, c.cv * .55); dazzleShift(c, dt, true); } else dazzleShift(c, dt, false); if ((c.imp || 0) > 5) vt = Math.max(vt, Math.min(c.cv + 4, vt + 2)); }
   if ((blockP || c.agg && lead && !lead.ped) && c.v < .3) { c.hk = (c.hk || 0) + dt; if (c.hk > (c.agg ? 1.4 : 3)) { c.hk = c.agg ? -2 - Math.random() * 3 : -4; honk(c.x, c.y); } } else c.hk = 0;
   if (onAv && !c.cyc && !c.amb && !c.sbus && !c.cr) laneAI(c, dt, veh, lead, lf, road);
   if (c.mode === 'lane') {
@@ -1011,6 +1090,7 @@ function update(dt) {
   if (!HWON) { jamStep(dt); rbTraffic(); }
   S.started = true;
   if (!HWON) buildStatics(); keepDents(); debrisStep(dt);
+  slowStep(dt); dazzleStep(); hornStep(dt);
   const veh = cars.concat([PL()], peds.filter(p => !p.hit).map(p => ({ x: p.x, y: p.y, l: .8, w: .6, ped: 1 })), STAT.filter(o => o.ob), TP).concat(HWON ? HW.obst() : []);
   for (const c of cars) aiStep(c, dt, veh);
   for (let i = cars.length - 1; i >= 0; i--) {
@@ -1444,9 +1524,9 @@ function carItems0(c, mini) {
     const v = wp ? wp(c.l / 2 * sy, sx * c.w * .38, .62) : [c.l / 2 * sy, sx * c.w * .38, .62];
     const px = c.x + s * (v[0] + sy * .02) + co * v[1], py = c.y + co * (v[0] + sy * .02) - s * v[1], lz = v[2] - .62;
     if (sev >= 36) { box(px, py, c.h, .35, .12, .5 + lz, .75 + lz, [24, 22, 24]); box(px + s * sy * .02, py + co * sy * .02, c.h, .12, .12, .55 + lz, .68 + lz, [165, 170, 175]); continue; }
-    box(px, py, c.h, .35, .12, .5 + lz, .75 + lz, front ? [255, 250, 200] : (c.brake ? [255, 40, 40] : [150, 20, 20]));
+    const fl_ = front && c.hiOn; box(px, py, c.h, .35, .12, .5 + lz, .75 + lz, front ? (fl_ ? [255, 255, 255] : [255, 250, 200]) : (c.brake ? [255, 40, 40] : [150, 20, 20]));
     if (sev >= 6 && !mini) for (const [x0, z0, x1, z1] of [[-.15, .52, .13, .73], [-.02, .62, .16, .55], [-.02, .62, -.14, .74]]) { const P = (u, zz, o) => [px + co * u + s * sy * (.065), py - s * u + co * sy * (.065), zz + lz + o + ZO]; poly([P(x0, z0, 0), P(x1, z1, 0), P(x1, z1, .018), P(x0, z0, .018)], [30, 32, 40], { lit: .3 }); }
-    if (!mini && !ZO && (nightV > .2 || foggy())) lamp3(px + s * sy * .15, py + co * sy * .15, .65 + lz, front ? .9 : c.brake ? .8 : .45, front ? [255, 245, 200] : [255, 40, 40], .75);
+    if (!mini && !ZO && (nightV > .2 || foggy() || fl_)) lamp3(px + s * sy * .15, py + co * sy * .15, .65 + lz, front ? (fl_ ? 2.4 : .9) : c.brake ? .8 : .45, front ? [255, 245, 200] : [255, 40, 40], fl_ ? 1 : .75);
   }
   if ((c.bl || c.hz) && !T.cyc && (S.time * 2.2 | 0) % 2) { for (const sx of c.hz ? [-1, 1] : [c.bl === 'R' ? 1 : -1]) for (const sy of [1, -1]) { const px = c.x + s * c.l / 2 * sy * .98 + co * sx * c.w * .47, py = c.y + co * c.l / 2 * sy * .98 - s * sx * c.w * .47; box(px, py, c.h, .22, .16, .5, .72, [255, 160, 20]); if (!mini && !ZO && nightV > .2) lamp3(px, py, .62, .45, [255, 150, 20], .7); } }
 }
