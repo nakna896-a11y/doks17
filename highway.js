@@ -324,6 +324,25 @@ const HW = (() => {
     const want = (blend(S.y) > .5 ? 36 : 24) * (night() > .5 ? .75 : 1) * (S.hwRush ? 1.4 : 1); let n = 0; for (const c of cars) if (c.hw) n++;
     for (let t = 0; t < 6 && n < want; t++) if (spawnOne()) n++;
   }
+  /* ---------- небезпека зустрічі: хто їде на мене в моїй смузі ---------- */
+  function pickPers(c) {
+    if (c.truck) return 'brake';
+    const r = Math.random();
+    return c.agg ? (r < .45 ? 'stubborn' : r < .75 ? 'evade' : 'panic') : (r < .4 ? 'evade' : r < .7 ? 'brake' : 'panic');
+  }
+  function threat(c, veh) {
+    const dir = c.dir; let best = null;
+    for (const o of veh) {
+      if (o === c || o.h === undefined || o.ped || Math.cos(o.h - c.h) > -.35) continue;
+      const f = (o.y - c.y) * dir - (c.l + (o.l || 4)) / 2; if (f < -2 || f > 240) continue;
+      const closing = Math.max(1.5, c.v - (o.v || 0) * Math.cos(o.h) * dir), ttc = Math.max(0, f) / closing; if (ttc > 8) continue;
+      const pl = (o.x - HX) * dir, pp = pl + (o.v || 0) * Math.sin(o.h) * dir * Math.min(ttc, 3);
+      const hw_ = ((o.w || 1.8) + c.w) / 2 + .55 + Math.min(.5, ttc * .07);
+      if (Math.abs(pl - c.lat) > hw_ && Math.abs(pp - c.lat) > hw_) continue;
+      if (!best || ttc < best.ttc) best = { o, ttc, pl, isP: !!o.player };
+    }
+    return best;
+  }
   function ai(c, dt, veh) {
     if (NB.step(c, dt, veh)) return;
     const dir = c.dir, y = c.y, b = blend(y), lim = limitAt(y) / 3.6;
@@ -334,26 +353,26 @@ const HW = (() => {
     for (const o of veh) {
       if (o === c || o.pass === c && S.time < o.passT) continue;
       if (c.ov && c.ovLead && o === c.ovLead && Math.abs(o.x - c.x) > 1.4) continue;
+      if (o.h !== undefined && !o.ped && Math.cos(o.h - c.h) < -.5) continue;          /* зустрічних обробляє threat() */
       const dy = (o.y - c.y) * dir; if (dy <= 0 || dy > look) continue;
       const dh = o.h === undefined ? 0 : Math.abs(angd(o.h, c.h)), ew = ((o.w || 1) * Math.abs(Math.cos(dh)) + (o.l || 1) * Math.abs(Math.sin(dh))) / 2;
       if (Math.abs(o.x - c.x) > ew + c.w / 2 + .3) continue;
       const g = dy - (c.l + (o.l || 1)) / 2; if (g < lf) { lf = g; lead = o; }
     }
-    let opp = false;
-    if (lead) {
-      opp = lead.h !== undefined && Math.cos(lead.h - c.h) < -.5;
-      if (opp) vt = Math.min(vt, Math.max(0, (lf - 20 - c.v * 1.4) * .6));
-      else { const g0 = c.agg ? 3 + c.v * .5 : 6 + c.v * .9; vt = Math.min(vt, Math.max(0, (lead.v || 0) + (lf - g0) * .6)); }
-    }
+    const th = threat(c, veh), opp = !!th;
+    const imp = impStep(c, dt, lead), risky = imp > 10 || c.agg && imp > 5, dz = dazzleTick(c), hf = hurried(c);
+    if (hf && !lead) vt = Math.min(vt + 3, lim * c.k + 4);
+    if (dz) vt = Math.min(vt, vt * .55);
+    if (lead) { const g0 = c.agg ? 3 + c.v * .5 : 6 + c.v * .9; vt = Math.min(vt, Math.max(0, (lead.v || 0) + (lf - g0) * .6)); }
     const own = laneLat(c.ln, y);
     /* обгін по зустрічній на двосмуговій ділянці */
-    if (!c.ov && b < .01 && lead && !opp && lf > 1 && lf < 18 + c.v * .9 && !lead.ped && (lead.v || 0) < lim * c.k - 2.5 && (c.ovT || 0) < S.time && Math.abs(c.lat - own) < .35) {
+    if (!c.ov && b < .01 && lead && !opp && lf > 1 && lf < 18 + c.v * .9 && !lead.ped && (lead.v || 0) < lim * c.k - 2.5 && (c.ovT || 0) < S.time && Math.abs(c.lat - own) < .35 && !dz) {
       c.pat = (c.pat || 0) + dt;
-      if (bMax(y, dir) < .01 && !noOverAhead(y, dir) && (c.agg || c.pat > 2.5)) {
+      if (bMax(y, dir) < .01 && (!noOverAhead(y, dir) || risky) && (c.agg || c.pat > 2.5 || imp > 6)) {
         const ovV = Math.min(38, lim * c.k + 7), T = (lf + (lead.l || 4) + c.l + 30) / Math.max(4, ovV - (lead.v || 0)), pl = -1.85; let clear = true;
         for (const o of veh) {
           if (o === c || o === lead || o.h === undefined) continue; const dy = (o.y - c.y) * dir; if (dy < -20) continue;
-          if (Math.cos(o.h - c.h) < -.5) { if (dy < (ovV + (o.v || 0)) * T + 40) { clear = false; break; } }
+          if (Math.cos(o.h - c.h) < -.5) { if (dy < ((ovV + (o.v || 0)) * T) * (risky ? .55 : 1) + (risky ? 12 : 40)) { clear = false; break; } }
           else if (Math.abs(o.x - (HX + dir * pl)) < 2.4 && dy < 90) { clear = false; break; }
         }
         if (clear) { c.ov = 1; c.ovLead = lead; c.ovT0 = S.time; c.pat = 0; }
@@ -383,11 +402,44 @@ const HW = (() => {
       }
     } else if (!c.ov && c.ln === 0) { if (laneFree(c, veh, HX + dir * laneLat(1, y))) c.ln = 1; else vt = Math.min(vt, Math.max(6, c.v - 2)); }
     c.bl = c.ov === 1 ? (S.time - c.ovT0 < 2.5 && !(c.agg && c.nosig) ? 'L' : null) : c.ov > 1 ? 'R' : c.sigU > S.time ? c.sig : null;
-    const dodge = opp && lf < 140 && b < .5 && !c.ov ? 1.5 : 0, tgt = (c.ov === 1 ? -1.85 : own) + dodge;
-    const rate = (c.ov ? 2.6 : c.agg ? 3 : 2.1) * clamp(.35 + c.v / 6, .35, 1.2), dl = tgt - c.lat;
+    /* ---- реакція на небезпеку: зустрічний у моїй смузі (гравець чи інше авто) ---- */
+    const edgeL = half(b, y) + 1.4; let dodge = 0, evT = null, dec = 8, rateK = 1;
+    if (th && th.isP) {
+      if (c.ov === 1) c.ov = c.ovLead ? 3 : 2;
+      if (!c.pm) {
+        c.pm = c.pers || (c.pers = pickPers(c)); c.pT0 = S.time; c.hkT = Math.random() * .3;
+        if (can('hwpan', 7)) toast('😱 Зустрічний водій панікує! Повертайся у свою смугу', 'bad');
+      }
+      c.pUntil = S.time + 3.2;
+      if (th.ttc < 2.5 && can('hwdng', 10)) fine(5, 'Небезпечний рух назустріч — водій ледь уник зіткнення!');
+    } else if (th && !c.ov) { dodge = 1.5; vt = Math.min(vt, c.v * .92); }
+    if (c.pm && S.time >= c.pUntil) { c.pm = null; c.hz = false; }
+    if (c.pm) {
+      const ttc = th ? th.ttc : 99, shoreBlocked = th && th.pl > c.lat + .8;      /* гравець ближче до узбіччя — туди не втечеш */
+      if (c.pm === 'stubborn' && ttc < 2.6) c.pm = 'evade';
+      c.hz = true; c.bl = null;
+      c.hkT -= dt; if (c.hkT <= 0) { honk(c.x, c.y); c.hkT = c.pm === 'panic' ? .4 : c.pm === 'stubborn' ? .55 : .85 + Math.random() * .3; }
+      if (c.pm === 'brake' || c.ov) { vt = 0; dec = 9.5; }
+      else if (c.pm === 'stubborn') { /* сигналить і не поступається, доки не стане зовсім небезпечно */ }
+      else if (c.pm === 'evade') { vt = ttc < 3 ? 0 : Math.min(vt, c.v * .6); dec = 9; if (!shoreBlocked) { evT = edgeL; rateK = 2.3; } }
+      else if (c.pm === 'panic') {                                  /* метушиться: гальмує, мотляється по смузі, сигналить без упину */
+        vt = ttc < 2.2 ? 0 : Math.min(vt, c.v * .5); dec = 9;
+        evT = clamp(own + (edgeL - own) * (shoreBlocked ? 0 : .5) + Math.sin((S.time - c.pT0) * 8) * .9, own - 1.2, edgeL); rateK = 2.4;
+      }
+    } else if (!th && !c.ov) {                                          /* гравець наздоганяє ззаду на шаленій швидкості: сигналить і береться вправо */
+      const P = veh.find(o => o.player);
+      if (P) { const fb = (c.y - P.y) * dir, cl = (P.v || 0) * Math.cos(P.h) * dir - c.v, pl = (P.x - HX) * dir;
+        if (fb > 0 && fb < 45 && cl > 9 && Math.abs(pl - c.lat) < 2.4) { dodge = 1.1; c.bl = 'R'; c.sigU = S.time + .5; c.hkT = (c.hkT || 0) - dt; if (c.hkT <= 0) { honk(c.x, c.y); c.hkT = 2.2; } } }
+    }
+    if (dz && !c.pm) { if (c.ov === 1) c.ov = c.ovLead ? 3 : 2; dodge = Math.max(dodge, 1.2); }
+    else if (hf && !c.ov && !c.pm && !th) { dodge = Math.max(dodge, .9); c.bl = 'R'; c.sigU = S.time + .5; }
+    const tgt = evT !== null ? evT : (c.ov === 1 ? -1.85 : own) + dodge;
+    const rate = (c.ov ? 2.6 : c.agg ? 3 : 2.1) * clamp(.35 + c.v / 6, .35, 1.2) * rateK, dl = tgt - c.lat;
     c.lat += clamp(dl, -rate * dt, rate * dt); c.x = HX + dir * c.lat; c.L = c.x;
-    c.h = h0(c) + (Math.abs(dl) > .06 ? Math.sign(dl) * Math.min(.28, Math.atan2(rate, Math.max(2.5, c.v))) : 0);
-    c.v += clamp(vt - c.v, -8 * dt, 2.4 * dt * (c.agg ? 1.4 : 1)); c.brake = vt < c.v - .4 || c.v < .5;
+    const hsT = Math.abs(dl) > .06 ? Math.sign(dl) * Math.min(.28, Math.atan2(rate, Math.max(2.5, c.v))) : 0;
+    c.hs = (c.hs || 0) + (hsT - (c.hs || 0)) * Math.min(1, dt * 7);       /* поворот кузова плавний — без тремтіння */
+    c.h = h0(c) + c.hs;
+    c.v += clamp(vt - c.v, -dec * dt, 2.4 * dt * (c.agg ? 1.4 : 1)); c.brake = vt < c.v - .4 || c.v < .5;
     c.y += dir * c.v * dt;
   }
 
@@ -464,7 +516,6 @@ const HW = (() => {
     if (night() > .5 && !S.lights && sp > 10) fine(3, 'Увімкни ближнє світло (L)!', 'lt', 10);
     if (raining() && !S.wipers && sp > 10 && can('wp', 20)) toast('Дощ! Увімкни двірники (V)');
     const fx = Math.sin(S.h);
-    if (S.high && night() > .4) for (const c of cars) { const dx = c.x - S.x, dy = c.y - S.y, f = dx * fx + dy * fy; if (f > 5 && f < 90 && Math.abs(dx * fy - dy * fx) < 10 && Math.abs(angd(c.h, S.h)) > 2.5 && can('dz', 8)) { S.dazzle = .7; fine(3, 'Дальнє світло засліплює зустрічних! Перемкни на ближнє (K)'); } }
     /* смуги: зустрічна на двосмуговій, перестроювання на чотирисмуговій */
     if (Math.abs(fy) > .5 && sp > 3) {
       const lat = (S.x - HX) * pd, mh = med(S.y);
