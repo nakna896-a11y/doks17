@@ -978,6 +978,7 @@ function hornStep(dt) {
     const f = dx * fx + dy * fy, r = Math.abs(dx * fy - dy * fx);
     c.hornT = S.time + 2.5;
     c.hornFront = f > 2 && r < 5 && Math.cos(c.h - S.h) > .5;
+    if (fresh && c.hornFront && !c.cyc && Math.random() < .5) { c.hnT = S.time + 4; if (!c.nosig && c.hw) { c.sig = 'R'; c.sigU = S.time + 1.5; } }
     if (fresh && !c.cyc && c.agg && !c.hornFront && Math.random() < .35) setTimeout(() => honk(c.x, c.y), 300 + Math.random() * 500);
   }
   if (fresh) for (const p of peds) if (!p.hit && !p.hh && Math.hypot(p.x - S.x, p.y - S.y) < 20) { p.hh = 1; p.sp *= 1.5; }
@@ -990,7 +991,7 @@ function dazzleStep() {
   for (const c of cars) {
     if (c.amb || c.cr || c.twk) continue;
     const dx = c.x - S.x, dy = c.y - S.y, f = dx * fx + dy * fy;
-    if (f > 5 && f < 90 && Math.abs(dx * fy - dy * fx) < 10 && Math.abs(angd(c.h, S.h)) > 2.5) { any = true; c.dazT = S.time + 3.5; if (c.dzS === undefined) c.dzS = S.time; }
+    if (f > 5 && f < 90 && Math.abs(dx * fy - dy * fx) < 10 && Math.abs(angd(c.h, S.h)) > 2.5) { any = true; c.dazT = S.time + 5; if (c.dzS === undefined) c.dzS = S.time; }
   }
   if (any && can('dz', 8)) { S.dazzle = .7; fine(3, 'Дальнє світло засліплює зустрічних! Перемкни на ближнє (K)'); }
 }
@@ -1029,7 +1030,7 @@ function aiStep(c, dt, veh) {
   const atRB = c.mode === 'lane' && isRB(c.ni, c.nj) ? Math.abs(c.axis === 'v' ? c.nj * B - c.y : c.ni * B - c.x) - RBS - c.l / 2 : 99;
   for (const o of veh) { if (o === c || o.pass === c && S.time < o.passT || c.passAll > S.time && o.cr || atRB < 9 && (o.mode === 'rb' && o.rbp === 'ring' || o.player && nearRB(o.x, o.y, RBO + .3))) continue; const dx = o.x - c.x, dy = o.y - c.y, f = dx * fx + dy * fy, r = dx * rx + dy * ry; if (o.player && f > 0 && f < 12 && Math.abs(r) < 2.4) blockP = true; if (f > 0 && f < 35 + c.v * 1.3 && Math.abs(r) < 2.4) { const d = Math.max(0, f - (c.l + o.l) / 2 - gap); vt = Math.min(vt, d * .9, Math.sqrt(9 * d) + (o.v || 0) * .8); if (f < lf) { lf = f; lead = o; } } }
   if (c.hold > S.time) { vt = 0; c.v = 0; }
-  if (!c.cyc && !c.amb && !c.sbus) { impStep(c, dt, lead); if (dazzleTick(c)) { vt = Math.min(vt, c.cv * .55); dazzleShift(c, dt, true); } else dazzleShift(c, dt, false); if ((c.imp || 0) > 5) vt = Math.max(vt, Math.min(c.cv + 4, vt + 2)); }
+  if (!c.cyc && !c.amb && !c.sbus) { impStep(c, dt, lead); const dzOn = dazzleTick(c); if (dzOn) vt = Math.min(vt, c.cv * .55); dazzleShift(c, dt, dzOn || c.hnT > S.time); if ((c.imp || 0) > 5) vt = Math.max(vt, Math.min(c.cv + 4, vt + 2)); }
   if ((blockP || c.agg && lead && !lead.ped) && c.v < .3) { c.hk = (c.hk || 0) + dt; if (c.hk > (c.agg ? 1.4 : 3)) { c.hk = c.agg ? -2 - Math.random() * 3 : -4; honk(c.x, c.y); } } else c.hk = 0;
   if (onAv && !c.cyc && !c.amb && !c.sbus && !c.cr) laneAI(c, dt, veh, lead, lf, road);
   if (c.mode === 'lane') {
@@ -1071,7 +1072,7 @@ function update(dt) {
   if (!onRoad(S.x, S.y) && !offOk(S.x, S.y)) dec += Math.min(12, 1 + sp * .6);
   TX.drive(dt, P, dec);
   if (S.speed < -15) S.speed = -15;
-  const v = S.speed / 3.6, ts = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0);
+  const v = S.speed / 3.6, ts = keys.Axis !== undefined ? keys.Axis : (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0);      /* keys.Axis — аналоговий руль із сенсорної панелі */
   S.steer += (ts - S.steer) * Math.min(1, dt * (ts ? 3 : 5));
   S.ph0 = S.h; S.h += v / S.car.wb * Math.tan(S.steer * S.car.st * (1 - Math.min(.65, Math.abs(v) / 30)) * (slip() && sp > 35 ? .7 : 1)) * dt;
   S.px = S.x; S.py = S.y; S.x += Math.sin(S.h) * v * dt; S.y += Math.cos(S.h) * v * dt;
@@ -3464,7 +3465,7 @@ const rnd_ = a => a[Math.random() * a.length | 0];
 /* ---------- місця, куди можна заїхати з дороги ---------- */
 const cell = (x, y) => { const i = Math.round(x / B), j = Math.floor(y / B); return { i, j, rx: x - i * B, ry: y - j * B }; };
 const hasSTO = (i, j) => hs(i, j, 80) > .85 && !(hs(i, j, 9) > .93) && !(hs(i, j, 22) > .93);
-function inSTO(x, y) { const c = cell(x, y); return hasSTO(c.i, c.j) && c.rx < -RW - .3 && c.rx > -RW - 8.5 && c.ry >= 66 && c.ry <= 80; }
+function inSTO(x, y) { if (HWON) return HW.padAt(x, y) === 'sto'; const c = cell(x, y); return hasSTO(c.i, c.j) && c.rx < -RW - .3 && c.rx > -RW - 8.5 && c.ry >= 66 && c.ry <= 80; }
 function inPar(x, y) { const c = cell(x, y); return hs(c.i, c.j, 60) > .8 && c.rx > RW - .2 && c.rx < RW + 3.8 && c.ry > 64 && c.ry < 92; }
 function offOk(x, y) {
   if (HWON) return HW.apron(x, y);
