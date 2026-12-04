@@ -57,9 +57,21 @@ const HW = (() => {
   }
   const gasAt = y => gasOf(Math.floor(y / GS));
   function apron(x, y) { const g = gasAt(y); if (!g || Math.abs(y - g.y) > 14) return false; const l = Math.abs(x - HX), e = edge(y); return l > e - .3 && l < e + 13; }
-  const onRoad = (x, y) => Math.abs(x - HX) < edge(y) || apron(x, y);
+  const onRoad = (x, y) => Math.abs(x - HX) < edge(y) || apron(x, y) || !!padAt(x, y);
+  /* v27: у кожному селі є СТО (ремонт, як у місті) і магазин із маленькою парковкою на 4 місця; вони стоять замість двох будинків */
+  function vilPlaces(v) { return { sto: { side: hs0(v.s, 3, 330) > .5 ? 1 : -1, y: v.y0 + 104 }, shop: { side: hs0(v.s, 4, 331) > .5 ? 1 : -1, y: v.y0 + 260 } }; }
+  const slotUsed = (v, k, side) => { const p = vilPlaces(v); return side === p.sto.side && (k === 3 || k === 4) || side === p.shop.side && (k === 9 || k === 10); };
+  /* майданчик СТО / магазину під колесами: 'sto' | 'shop' | null */
+  function padAt(x, y) {
+    const v = vilAt(y); if (!v || y < v.y0 || y > v.y1) return null;
+    const p = vilPlaces(v), l = Math.abs(x - HX), s = x > HX ? 1 : -1, e = edge(y);
+    if (l < e - .3 || l > e + 8.5) return null;
+    if (s === p.sto.side && Math.abs(y - p.sto.y) < 7) return 'sto';
+    if (s === p.shop.side && Math.abs(y - p.shop.y) < 7) return 'shop';
+    return null;
+  }
   function houseOf(v, k, side) {
-    if (k < 0 || k >= 15) return null;
+    if (k < 0 || k >= 15 || slotUsed(v, k, side)) return null;
     const cy = v.y0 + k * 26 + 13; if (Math.abs(cy - v.cy) < 20 || hs0(k + v.s * 31, side + 3, 321) < .1) return null;
     const e = edge(cy), w = 8 + hs0(k, v.s + side, 322) * 4, l = 7 + hs0(k, v.s - side, 323) * 3.5, lat = e + 9 + hs0(k, side, 324) * 3 + w / 2;
     return { cx: HX + side * lat, cy, w, l, hh: hs0(k, v.s, 325) > .6 ? 6 : 3.4, ci: (hs0(k, v.s + 5, 326) * 7) | 0 };
@@ -70,6 +82,7 @@ const HW = (() => {
     if (guardAt(y) && Math.abs(l - (edge(y) + .55)) < .22) return 'wall';
     const g = gasAt(y); if (g && Math.abs(y - g.y) < 7) { const e = edge(y); if (l > e + 13.2 && l < e + 19.4) return 'wall'; }
     const v = vilAt(y);
+    if (v && y > v.y0 && y < v.y1) { const p = vilPlaces(v), sd = x > HX ? 1 : -1, e = edge(y); for (const q of [p.sto, p.shop]) if (sd === q.side && Math.abs(x - (HX + sd * (e + 13))) < 3.3 && Math.abs(y - q.y) < 6.3) return 'wall'; }
     if (v && y > v.y0 - 12 && y < v.y1 + 12) { const side = x > HX ? 1 : -1, k0 = Math.floor((y - v.y0) / 26); for (let k = k0 - 1; k <= k0 + 1; k++) { const hz = houseOf(v, k, side); if (hz && Math.abs(x - hz.cx) < hz.w / 2 + .3 && Math.abs(y - hz.cy) < hz.l / 2 + .3) return 'wall'; } }
     return null;
   }
@@ -94,9 +107,27 @@ const HW = (() => {
         if (hz) drawHouse(hz);
         if (near && !mini) {
           if (hz) { box(HX + side * (E + 5), cy, 0, .1, 24, 0, 1.2, [150, 110, 70]); plant(hz.cx - side * (hz.w / 2 + 3), cy + 6, .8, k * 3 + side + 3); }
-          else plant(HX + side * (E + 11), cy, 1, k * 3 + side + 5);
+          else if (!slotUsed(v, k, side)) plant(HX + side * (E + 11), cy, 1, k * 3 + side + 5);
           if (k % 2 === 0) lamp(HX + side * (E + 1.4), cy, 1, 0);
         }
+      }
+    }
+    {                                                          /* СТО й магазин */
+      const p = vilPlaces(v), ee = edge(v.cy);
+      for (const [kind, q] of [['sto', p.sto], ['shop', p.shop]]) {
+        if (Math.abs(q.y - CY) > R) continue;
+        const sd = q.side, x0 = HX + sd * (ee - .3), x1 = HX + sd * (ee + 8.5), bx = HX + sd * (ee + 13);
+        if (kind === 'sto') {
+          rect(x0, q.y - 7, x1, q.y + 7, '#34506e', .012); for (const yy of [-7, 6.75]) rect(x0, q.y + yy, x1, q.y + yy + .25, '#ffd83f', .02);
+          box(bx, q.y, 0, 6, 12, 0, 4.2, [70, 110, 160]); box(bx - sd * 3.02, q.y, 0, .2, 5, 0, 3, [40, 45, 55]); box(bx, q.y, 0, 6.4, 12.4, 4.2, 4.5, [40, 70, 110]);
+          if (!mini) decal(HX + sd * (ee + 9.9), q.y, 3.4, 8, 1.15, -sd, 0, board('sto', '🔧 СТО «ГАЙКА»', '#14406e'), { lit: .6 });
+        } else {
+          rect(x0, q.y - 7, x1, q.y + 7, '#5a5d63', .012);
+          for (let n = 0; n <= 4; n++) { const yy = q.y - 5.6 + n * 2.8; rect(HX + sd * (ee + .2), yy - .06, HX + sd * (ee + 5.4), yy + .06, '#f2f2f2', .02); }
+          box(bx, q.y, 0, 6, 12, 0, 3.6, [226, 218, 196]); box(bx, q.y, 0, 6.4, 12.4, 3.6, 3.9, [150, 70, 50]); box(bx - sd * 3.02, q.y, 0, .2, 5, 0, 2.8, [60, 90, 110]);
+          if (!mini) decal(HX + sd * (ee + 9.9), q.y, 3.1, 8, 1.1, -sd, 0, board('shop', '🛒 МАГАЗИН', '#2e7d32'), { lit: .6 });
+        }
+        if (!mini) for (const yy of [q.y - 8.5, q.y + 8.5]) lamp(HX + sd * (ee + 1.4), yy, 1, 0);
       }
     }
     /* пішохідний перехід, знаки, камера, автобусна зупинка */
@@ -424,7 +455,7 @@ const HW = (() => {
       else if (c.pm === 'evade') { vt = ttc < 3 ? 0 : Math.min(vt, c.v * .6); dec = 9; if (!shoreBlocked) { evT = edgeL; rateK = 2.3; } }
       else if (c.pm === 'panic') {                                  /* метушиться: гальмує, мотляється по смузі, сигналить без упину */
         vt = ttc < 2.2 ? 0 : Math.min(vt, c.v * .5); dec = 9;
-        evT = clamp(own + (edgeL - own) * (shoreBlocked ? 0 : .5) + Math.sin((S.time - c.pT0) * 8) * .9, own - 1.2, edgeL); rateK = 2.4;
+        evT = shoreBlocked ? own : own + (edgeL - own) * .5; rateK = 1.6;
       }
     } else if (!th && !c.ov) {                                          /* гравець наздоганяє ззаду на шаленій швидкості: сигналить і береться вправо */
       const P = veh.find(o => o.player);
@@ -432,7 +463,7 @@ const HW = (() => {
         if (fb > 0 && fb < 45 && cl > 9 && Math.abs(pl - c.lat) < 2.4) { dodge = 1.1; c.bl = 'R'; c.sigU = S.time + .5; c.hkT = (c.hkT || 0) - dt; if (c.hkT <= 0) { honk(c.x, c.y); c.hkT = 2.2; } } }
     }
     if (dz && !c.pm) { if (c.ov === 1) c.ov = c.ovLead ? 3 : 2; dodge = Math.max(dodge, 1.2); }
-    else if (hf && !c.ov && !c.pm && !th) { dodge = Math.max(dodge, .9); c.bl = 'R'; c.sigU = S.time + .5; }
+    if (c.hnT > S.time && !c.ov && !c.pm) dodge = Math.max(dodge, 1);
     const tgt = evT !== null ? evT : (c.ov === 1 ? -1.85 : own) + dodge;
     const rate = (c.ov ? 2.6 : c.agg ? 3 : 2.1) * clamp(.35 + c.v / 6, .35, 1.2) * rateK, dl = tgt - c.lat;
     c.lat += clamp(dl, -rate * dt, rate * dt); c.x = HX + dir * c.lat; c.L = c.x;
@@ -535,12 +566,14 @@ const HW = (() => {
     if (S.sL || S.sR) { if (!st.sigT) st.sigT = S.time; else if (S.time - st.sigT > 7 && Math.abs(S.steer) < .1) { S.sL = S.sR = false; st.sigT = 0; } } else st.sigT = 0;
     const v = vilAt(S.y);
     if (v) for (const [cy, sd] of [[v.y0 + 35, 1], [v.y1 - 35, -1]]) if (pd === sd && Math.abs(S.y - cy) < 6 && sp > lim + 10 && can('cam', 8)) { S.dazzle = .8; fine(15, 'Камера зафіксувала перевищення швидкості!'); }
+    { const pa = padAt(S.x, S.y); if (pa === 'sto') service(dt, sp); else if (pa === 'shop' && sp < 1 && can('shop', 25)) toast('🛒 Магазин: тут можна зупинитись і припаркуватись', 'ok'); }
     pedsStep(dt, sp, pd); mooseStep(dt, sp, pd);
   }
   function hintText() {
     const pd = Math.cos(S.h) >= 0 ? 1 : -1; let best = null;
     for (let s = Math.floor(S.y / GS) - 2; s <= Math.floor(S.y / GS) + 3; s++) { const g = gasOf(s); if (!g) continue; const d = (g.y - S.y) * pd; if (d > -5 && (best === null || d < best)) best = d; }
-    return '🛣 ' + (blend(S.y) > .5 ? (bblend(S.y) > .5 ? '4 смуги' : '4 смуги без огорожі') : '2 смуги') + (best === null ? '' : ' · ⛽ АЗС: ' + (best > 1000 ? (best / 1000).toFixed(1) + ' км' : Math.round(best) + ' м') + ' попереду') + '  ';
+    let ct = ''; if (!menuMode) { const o = segInfo(seg); ct = ' · ⬆ «' + cityName(seg + 1) + '» ' + km(Math.max(0, o.y1 - S.y)) + ' · ⬇ «' + cityName(seg) + '» ' + km(Math.max(0, S.y - o.y0)); }
+    return '🛣 ' + (blend(S.y) > .5 ? (bblend(S.y) > .5 ? '4 смуги' : '4 смуги без огорожі') : '2 смуги') + (best === null ? '' : ' · ⛽ АЗС: ' + (best > 1000 ? (best / 1000).toFixed(1) + ' км' : Math.round(best) + ' м') + ' попереду') + ct + '  ';
   }
 
   /* ---------- виїзд із міста на трасу й повернення ----------
@@ -549,11 +582,22 @@ const HW = (() => {
      Швидкість, передача, ручник і поворотники зберігаються. */
   const CITY_N = 8 * B + 106, CITY_S = -CITY_N;
   function findJ(from, dir) {
-    for (let y = from; ; y += dir * 60) { let ok = true; for (let d = -200; d <= 300 && ok; d += 20) { const q = y + dir * d; ok = !inVil(q) && !gasAt(q) && Math.abs(blend(q) - blend(y)) < .01; } if (ok) return y; }
+    for (let y = from; ; y += dir * 60) { let ok = true; for (let d = -100; d <= 160 && ok; d += 20) { const q = y + dir * d; const g = gasAt(q); ok = !inVil(q) && !(g && Math.abs(q - g.y) < 220) && Math.abs(blend(q) - blend(y)) < .01; } if (ok) return y; }
   }
-  const JN = findJ(1200, 1), JS = findJ(-20000, -1);
-  let side = 'n', exitI = 0; while (!AVV(exitI)) exitI++;
-  const junction = () => side === 'n' ? JN : JS;
+  /* v26: міста стоять у ряд уздовж осі X з кроком CXO (той самий генератор міста, інший район). Між містами k і k+1 лежить траса-сегмент k:
+     вона починається за межею міста k (y0) і закінчується біля міста k+1 (y1). Рух на північ із міста k веде в k+1, на південь — у k-1. */
+  const CXO = 1200 * B, LEN = 9600, SEGSTEP = 40000;
+  const segCache = new Map();
+  function segInfo(s) { let o = segCache.get(s); if (!o) { const y0 = findJ(1200 + s * SEGSTEP, 1), y1 = findJ(y0 + LEN, -1); o = { y0, y1 }; segCache.set(s, o); } return o; }
+  const CNAMES = ['Дніпровськ', 'Лівобережне', 'Зарічне', 'Сіверськ', 'Покровськ', 'Вишгород', 'Яворів', 'Балта', 'Корсунь', 'Золотоноша', 'Тростянець', 'Ромни'];
+  const cityName = k => CNAMES[(((k * 5) % 12) + 12) % 12];
+  const cityK = x => Math.round(x / CXO);
+  let side = 'n', exitI = 0, seg = 0, menuMode = false; while (!AVV(exitI)) exitI++;
+  const junction = () => { const o = segInfo(seg); return side === 'n' ? o.y0 : o.y1; };
+  const kNow = () => HWON ? (side === 'n' ? seg : seg + 1) : cityK(S.x);
+  const km = m => (m / 1000).toFixed(1) + ' км';
+  /* куди й скільки їхати до міста t (лише на трасі) */
+  function toward(t) { if (!HWON || menuMode) return null; const o = segInfo(seg); return t > seg ? { north: true, m: Math.max(0, o.y1 - S.y) + (t - seg - 1) * LEN } : { north: false, m: Math.max(0, S.y - o.y0) + (seg - t) * LEN }; }
   function moveTo(x, y, h) {                    /* як tp(), але без скидання керування */
     S.tpN = (S.tpN || 0) + 1; SUR = []; TP = []; STAT.length = 0;
     cars.length = 0; trams.length = 0; peds.length = 0; birds.length = 0; walkers.length = 0; parts.length = 0; DEBRIS.length = 0; moose.length = 0;
@@ -561,22 +605,58 @@ const HW = (() => {
     S.k0 = segKind(x, y); S.dist = dist_(Math.floor(x / B), Math.floor(y / B));
     S.nextSur = S.time + 35; S.nextTow = 0; S.nextAiCrash = S.time + 90; S.nextAcc = S.time + 150; S.nextBrk = S.time + 190; S.nextPol = S.time + 110; S.nextAmb = S.time + 70; S.nextJ = S.time + 60; S.nextJam = S.time + 22;
   }
+  /* Машини, що їхали вулицею (або трасою) біля межі, переїжджають разом із гравцем — світ не «перезавантажується» */
+  function takeCity(edgeY, i) {
+    const out = [], gx = i * B;
+    for (const c of cars) {
+      if (c.mode !== 'lane' || c.axis !== 'v' || c.cr || c.twk || c.amb || c.cyc || c.sbus || c.ld || c.jam || c.hw || !TY[c.ty]) continue;
+      if (Math.abs(c.x - gx) > rwV(i) + 1.5 || Math.abs(c.y - edgeY) > 170) continue;
+      out.push({ ty: c.ty, col: c.col, dy: c.y - edgeY, dir: c.dir, v: c.v, agg: c.agg, nosig: c.nosig });
+    }
+    return out;
+  }
+  function takeHw(Jref) {
+    const out = [];
+    for (const c of cars) { if (!c.hw || c.cr || c.twk || !TY[c.ty] || Math.abs(c.y - Jref) > 170) continue; out.push({ ty: c.ty, col: c.col, dy: c.y - Jref, dir: c.dir, v: c.v, agg: c.agg, nosig: c.nosig }); }
+    return out;
+  }
+  function putHw(list, Jref) {
+    for (const d of list) {
+      const y = Jref + d.dy, x = HX + d.dir * laneLat(1, y);
+      if (Math.hypot(x - S.x, y - S.y) < 14 || cars.some(o => Math.hypot(o.x - x, o.y - y) < 12)) continue;
+      const c = spawnCar({ ty: d.ty, y, dir: d.dir, ln: 1, k: d.agg ? 1.12 : .95, agg: !!d.agg }); c.col = d.col; c.v = d.v; c.nosig = d.nosig;
+    }
+  }
+  function putCity(list, edgeY, i) {
+    for (const d of list) {
+      const y = edgeY + d.dy; if (y < CITY_S + 10 || y > CITY_N - 10) continue;
+      const L = laneOf('v', d.dir, i, 1), T = TY[d.ty];
+      if (Math.hypot(L - S.x, y - S.y) < 14 || cars.some(o => Math.hypot(o.x - L, o.y - y) < 12)) continue;
+      cars.push({ ty: d.ty, cyc: false, sbus: false, w: T.w, l: T.l, col: d.col, cv: T.v + Math.random() * 2, x: L, y, h: d.dir > 0 ? 0 : PI, v: d.v, axis: 'v', dir: d.dir, L, ni: i, nj: d.dir > 0 ? Math.ceil(y / B) : Math.floor(y / B), mode: 'lane', plan: pick(), go: false, wt: 0, ln: 1, agg: !!d.agg, nosig: d.nosig });
+    }
+  }
   function gate() {
     if (!HWON) {
       const north = S.py <= CITY_N && S.y > CITY_N, south = S.py >= CITY_S && S.y < CITY_S;
       if (!north && !south) return;
       const i = Math.round(S.x / B); if (Math.abs(S.x - i * B) > rwV(i) + .5) return;
-      side = north ? 'n' : 's'; exitI = i;
-      const h = Math.cos(S.h) >= 0 ? 0 : PI, y = junction() + (north ? 4 : -4);
-      HWON = true; S.hwRush = false; moveTo(HX + (h ? -1 : 1) * laneLat(1, y), y, h);
+      const k = cityK(S.x), edge = north ? CITY_N : CITY_S; side = north ? 'n' : 's'; seg = north ? k : k - 1; exitI = i; menuMode = false;
+      const h = Math.cos(S.h) >= 0 ? 0 : PI, J = junction(), y = J + (S.y - edge), carry = takeCity(edge, i);
+      HWON = true; S.hwRush = false; moveTo(HX + (h ? -1 : 1) * laneLat(1, y), y, h); putHw(carry, J);
       Object.assign(st, { opp: 0, ok: false, ln: undefined, sigT: 0, wrong: 0, hq: 0 }); mNext = S.time + 40; pedT = S.time + 3;
-      toast('🛣 Ти виїхав із міста на трасу. Щоб повернутися — розвернись і їдь назад до таблички «МІСТО» (карта — P)', 'ok');
+      toast('🛣 Траса до міста «' + cityName(north ? k + 1 : k - 1) + '»: ' + km(LEN) + '. Щоб повернутися — розвернись (карта — P)', 'ok');
     } else {
-      const J = junction(), n = side === 'n';
-      if (!(n ? S.py >= J && S.y < J : S.py <= J && S.y > J)) return;
-      const h = Math.cos(S.h) >= 0 ? 0 : PI;
-      HWON = false; S.hwRush = false; moveTo(laneOf('v', h ? -1 : 1, exitI), n ? CITY_N - 4 : CITY_S + 4, h);
-      toast('🏙 Ти повернувся в місто', 'ok');
+      const o = segInfo(seg), J = junction(), n = side === 'n', F = n ? o.y1 : o.y0, h = Math.cos(S.h) >= 0 ? 0 : PI;
+      if (!menuMode && (n ? S.py <= F && S.y > F : S.py >= F && S.y < F)) {                   /* доїхали до сусіднього міста */
+        const nk = n ? seg + 1 : seg, edge = n ? CITY_S : CITY_N, carry = takeHw(F);
+        exitI += n ? 1200 : -1200;
+        HWON = false; S.hwRush = false; moveTo(laneOf('v', h ? -1 : 1, exitI), edge + (S.y - F), h); putCity(carry, edge, exitI);
+        toast('🏙 Ласкаво просимо до міста «' + cityName(nk) + '»', 'ok'); return;
+      }
+      if (!(n ? S.py >= J && S.y < J : S.py <= J && S.y > J)) return;                        /* розвернувся й повернувся в те саме місто */
+      const edge = n ? CITY_N : CITY_S, carry = takeHw(J);
+      HWON = false; S.hwRush = false; moveTo(laneOf('v', h ? -1 : 1, exitI), edge + (S.y - J), h); putCity(carry, edge, exitI);
+      toast('🏙 Ти повернувся в місто «' + cityName(cityK(S.x)) + '»', 'ok');
     }
   }
   /* таблички-арки на межі міста */
@@ -585,23 +665,28 @@ const HW = (() => {
     box(x, y, 0, 2 * w + 1.7, .25, 6.05, 6.3, [150, 154, 162]);
     decal(x, y + face * .2, 5.35, Math.min(11, 2 * w), 1.3, 0, face, board(key, text, col), { lit: .6 });
   }
-  function gates(mini) {
+  const citySign = (name, x, y) => bill(x, y, 0, 'hw_c_' + name, 2.6, 3.4, 64, (a, b, k) => { const r = .42 * k, hh = 2.4 * k; X.fillStyle = '#777'; X.fillRect(a - r * .06, b - hh, r * .12, hh); X.fillStyle = '#1565c0'; X.fillRect(a - r * 1.9, b - hh - r * 1.5, r * 3.8, r * 1.5); X.strokeStyle = '#fff'; X.lineWidth = r * .1; X.strokeRect(a - r * 1.8, b - hh - r * 1.4, r * 3.6, r * 1.3); txt('місто', a, b - hh - r * 1.05, r * .38, '#fff'); fitTxt(name, a, b - hh - r * .55, r * .62, '#fff', r * 3.4); });
+  function gates(mini) {                       /* без арок: звичайні знаки з назвою міста по обидва боки дороги */
     if (mini) return;
-    if (HWON) { const J = junction(), n = side === 'n'; if (Math.abs(J - CY) < 260) { arch(HX, J, edge(J), n ? 1 : -1, '🏙 МІСТО', '#1565c0', 'gate_city'); rect(HX - half(blend(J), J), J - .4, HX + half(blend(J), J), J + .4, '#ffd23a', .035); } return; }
-    for (const [Y, f] of [[CITY_N, -1], [CITY_S, 1]]) {
+    if (HWON) {
+      const o = segInfo(seg), n = side === 'n', pts = [[junction(), n ? seg : seg + 1]]; if (!menuMode) pts.push([n ? o.y1 : o.y0, n ? seg + 1 : seg]);
+      for (const [Y, k] of pts) if (Math.abs(Y - CY) < 260) { const e = edge(Y); citySign(cityName(k), HX + e + 1.6, Y); citySign(cityName(k), HX - e - 1.6, Y); }
+      return;
+    }
+    for (const Y of [CITY_N, CITY_S]) {
       if (Math.abs(Y - CY) > 260) continue;
-      const c = Math.round(CX / B);
-      for (let i = c - 2; i <= c + 2; i++) { const w = rwV(i); arch(i * B, Y, w, f, '🛣 ВИЇЗД НА ТРАСУ', '#2e7d32', 'gate_hw'); rect(i * B - w, Y - .4, i * B + w, Y + .4, '#ffd23a', .035); }
+      const c = Math.round(CX / B), nm = cityName(cityK(CX));
+      for (let i = c - 2; i <= c + 2; i++) { const w = rwV(i); citySign(nm, i * B + w + 1.8, Y); citySign(nm, i * B - w - 1.8, Y); }
     }
   }
   /* положення авто на карті міста: траса продовжує вулицю, з якої виїхали */
-  const toMapY = y => (side === 'n' ? CITY_N - JN : CITY_S - JS) + y;
+  const toMapY = y => (side === 'n' ? CITY_N : CITY_S) - junction() + y;
   const mapPos = () => HWON ? { x: exitI * B + S.x - HX, y: toMapY(S.y) } : { x: S.x, y: S.y };
-  const hwY = (my, s) => s === 'n' ? my - CITY_N + JN : my - CITY_S + JS;
+  const hwY = (my, s) => { const k = kNow(); return s === 'n' ? my - CITY_N + segInfo(k).y0 : my - CITY_S + segInfo(k - 1).y1; };
 
   /* ---------- вхід і вихід із меню ситуацій ---------- */
   function go(id) {
-    side = 'n'; HWON = true; STAT.length = 0; peds.length = 0; moose.length = 0; SUR = []; S.hwRush = id === 'hwr';
+    side = 'n'; seg = 0; menuMode = true; HWON = true; STAT.length = 0; peds.length = 0; moose.length = 0; SUR = []; S.hwRush = id === 'hwr';
     const want4 = id === 'hw4' || id === 'hw4n' ? 1 : 0, wantB = id === 'hw4' ? 1 : 0; let y = 0;
     if (id === 'hwv') { for (let s = 3; s < 300; s++) { const v = vilOf(s); if (v) { y = v.y0 - 320; break; } } }
     else for (let z = 3; z < 300 && !y; z++) {
@@ -623,9 +708,9 @@ const HW = (() => {
     else if (id === 'hw4') toast('🛣 Чотири смуги, відбійник посередині. Ліва смуга — для обгону. Назад у місто — розвернись або T → «Центр»');
     else toast('🛣 Двосмугова траса: обгін по зустрічній — лише на пунктирі й з лівим поворотником. у місто — T → «Центр»');
   }
-  function leave() { HWON = false; S.hwRush = false; moose.length = 0; peds.length = 0; S.lim = -1; }
+  function leave() { menuMode = false; HWON = false; S.hwRush = false; moose.length = 0; peds.length = 0; S.lim = -1; }
 
-  return { CITY_N, CITY_S, gate, gates, mapPos, hwY, vilAt, gasOf, GS, VS, get exitI() { return exitI; }, get side() { return side; }, get junction() { return junction(); }, HX, blend, bblend, spawnMoose, moose, half, laneLat, inVil, apron, onRoad, solid, obst, traffic, ai, rules, world, go, leave, hintText, spawnCar, limitAt };
+  return { vilPlaces, padAt, LEN, cityName, cityK, kNow, toward, CITY_N, CITY_S, gate, gates, mapPos, hwY, vilAt, gasOf, GS, VS, get exitI() { return exitI; }, get side() { return side; }, get junction() { return junction(); }, HX, blend, bblend, spawnMoose, moose, half, laneLat, inVil, apron, onRoad, solid, obst, traffic, ai, rules, world, go, leave, hintText, spawnCar, limitAt };
 })();
 
 /* =====================================================================
